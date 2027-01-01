@@ -41,7 +41,7 @@ series = (
     )
     .collect()
 )
-demand = series["demand"].fill_null(series["demand"].mean()).to_list()
+demand = series["demand"].fill_null(series["demand"][:60].mean()).to_list()
 
 # Set the rule from the past, test it on later days
 past, test = demand[:60], demand[60:]
@@ -79,3 +79,27 @@ avg_stock = sum(row["stock"] for row in history) / len(history)
 print("forecast rule fill rate:", round(1 - lost / sum(test), 3),
       "average stock:", round(avg_stock, 1))
 print(total_cost(history, holding_cost=1, stockout_cost=5, order_cost=5 * m))
+
+def cost(days, rule, start):
+    history = simulate(days, start, 2, rule)
+    return total_cost(history, 1, 5, 5 * m)["total"]
+
+
+# Tune: days 1-14 warm up, days 15-60 score each setting
+warm, tune = past[:14], past[14:]
+w = sum(warm) / len(warm)
+
+best_r = min(
+    [(r, q) for r in (1, 1.5, 2, 2.5, 3) for q in (2, 3, 4, 5, 6)],
+    key=lambda s: cost(tune, reorder_rule(s[0] * w, s[1] * w), 3 * w),
+)
+best_f = min(
+    [(c, z) for c in (1, 2, 3, 4, 5) for z in (0, 0.25, 0.5, 1, 1.65)],
+    key=lambda s: cost(tune, forecast_rule(warm, tune, 2, s[0], s[1]), 3 * w),
+)
+
+# Exam: run each winner once on the last 30 days
+r, q = best_r
+c, z = best_f
+print("reorder", best_r, cost(test, reorder_rule(r * m, q * m), 3 * m))
+print("forecast", best_f, cost(test, forecast_rule(past, test, 2, c, z), 3 * m))

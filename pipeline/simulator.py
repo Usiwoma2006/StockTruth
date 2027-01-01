@@ -3,6 +3,18 @@ def reorder_rule(reorder_point, order_qty):
         return order_qty if position <= reorder_point else 0
     return rule
 
+def forecast_rule(past, test, lead_time, cover_days, z):
+    def rule(day, position):
+        recent = (past + test[:day])[-14:]   # only days already seen
+        mean = sum(recent) / len(recent)
+        std = (sum((x - mean) ** 2 for x in recent) / len(recent)) ** 0.5
+        safety = z * std * lead_time ** 0.5
+
+        low = mean * lead_time + safety      # when to order
+        target = low + mean * cover_days     # how high to fill
+        return target - position if position <= low else 0
+    return rule
+
 
 def simulate(demand, start_stock, lead_time, order_rule):
     stock = start_stock

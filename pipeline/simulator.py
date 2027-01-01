@@ -1,23 +1,25 @@
-def simulate(demand, start_stock, lead_time, reorder_point, order_qty):
+def reorder_rule(reorder_point, order_qty):
+    def rule(day, position):
+        return order_qty if position <= reorder_point else 0
+    return rule
+
+
+def simulate(demand, start_stock, lead_time, order_rule):
     stock = start_stock
     pipeline = {}  # arrival day -> quantity on the way
     history = []
 
     for day, wanted in enumerate(demand, start=1):
-        # 1. Deliveries arrive in the morning
         arrived = pipeline.pop(day, 0)
         stock += arrived
 
-        # 2. Customers buy; we can't sell what we don't have
         sold = min(wanted, stock)
         lost = wanted - sold
         stock -= sold
 
-        # 3. End of day: order if stock + on the way is low
-        ordered = 0
         position = stock + sum(pipeline.values())
-        if position <= reorder_point:
-            ordered = order_qty
+        ordered = order_rule(day, position)
+        if ordered > 0:
             pipeline[day + lead_time] = ordered
 
         history.append({"day": day, "arrived": arrived, "sold": sold,
@@ -37,5 +39,5 @@ def total_cost(history, holding_cost, stockout_cost, order_cost):
 
 if __name__ == "__main__":
     history = simulate([10] * 6, start_stock=25, lead_time=3,
-                       reorder_point=20, order_qty=30)
+                       order_rule=reorder_rule(20, 30))
     print(total_cost(history, holding_cost=1, stockout_cost=5, order_cost=50))

@@ -1,5 +1,5 @@
 import polars as pl
-from pipeline.simulator import simulate, total_cost
+from pipeline.simulator import simulate, total_cost, reorder_rule
 
 PATH = "data/raw/freshretail_train.parquet"
 
@@ -43,10 +43,39 @@ series = (
 )
 demand = series["demand"].fill_null(series["demand"].mean()).to_list()
 
-# Scale the settings to this product's average daily demand
-m = sum(demand) / len(demand)
-history = simulate(demand, start_stock=3 * m, lead_time=2,
-                   reorder_point=3 * m, order_qty=3 * m)
+# Set the rule from the past, test it on later days
+past, test = demand[:60], demand[60:]
+m = sum(past) / len(past)
 
-print("days:", len(demand), "average demand:", round(m, 2))
+history = simulate(test, start_stock=3 * m, lead_time=2,
+                   order_rule=reorder_rule(3 * m, 3 * m))
+
+lost = sum(row["lost"] for row in history)
+avg_stock = sum(row["stock"] for row in history) / len(history)
+
+print("test days:", len(test), "past average:", round(m, 2))
+print("fill rate:", round(1 - lost / sum(test), 3),
+      "average stock:", round(avg_stock, 1))
+print(total_cost(history, holding_cost=1, stockout_cost=5, order_cost=5 * m))
+
+def forecast_rule(past, test, lead_time, cover_days, z):
+    def rule(day, position):
+        recent = (past + test[:day])[-14:]   # only days already seen
+        mean = sum(recent) / len(recent)
+        std = (sum((x - mean) ** 2 for x in recent) / len(recent)) ** 0.5
+        safety = z * std * lead_time ** 0.5
+
+        low = mean * lead_time + safety      # when to order
+        target = low + mean * cover_days     # how high to fill
+        return target - position if position <= low else 0
+    return rule
+
+
+history = simulate(test, start_stock=3 * m, lead_time=2,
+                   order_rule=forecast_rule(past, test, 2, cover_days=3, z=1.65))
+
+lost = sum(row["lost"] for row in history)
+avg_stock = sum(row["stock"] for row in history) / len(history)
+print("forecast rule fill rate:", round(1 - lost / sum(test), 3),
+      "average stock:", round(avg_stock, 1))
 print(total_cost(history, holding_cost=1, stockout_cost=5, order_cost=5 * m))

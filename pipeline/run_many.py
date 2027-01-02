@@ -70,3 +70,31 @@ for lost_cost in (5, 10, 20):
               "fill:", round(sum(f for _, f in results) / len(results), 3))
     wins = sum(f < r for f, r in zip(scores["forecast"], scores["reorder"]))
     print("forecast cheaper on", wins, "of", len(products), "products\n")
+
+from pipeline.simulator import lgbm_rule
+
+table = pl.read_parquet("data/processed/sim_forecasts.parquet").sort(KEYS + ["dt"])
+lookup = {key: g["forecast"].to_list()
+          for key, g in table.group_by(KEYS, maintain_order=True)}
+keys = [key for key, _ in rows.group_by(KEYS, maintain_order=True)]
+
+print("LightGBM vs 14-day average, same settings")
+for lost_cost in (5, 10, 20):
+    # settings tuned for the average rule, on past days only
+    c, z = min(grids["forecast"], key=lambda s: sum(
+        run(p, "forecast", *s, "tune", lost_cost)[0] for p in products))
+
+    avg_total = lgbm_total = wins = 0
+    for key, p in zip(keys, products):
+        past, test = p[:60], p[60:]
+        m = sum(past) / len(past)
+        avg_cost = run(p, "forecast", c, z, "test", lost_cost)[0]
+        rule = lgbm_rule(past, test, lookup[key], 2, c, z)
+        history = simulate(test, 3 * m, 2, rule)
+        new_cost = total_cost(history, 1, lost_cost, 5 * m)["total"]
+        avg_total += avg_cost
+        lgbm_total += new_cost
+        wins += new_cost < avg_cost
+
+    print(lost_cost, "average", round(avg_total), "lightgbm", round(lgbm_total),
+          "lightgbm cheaper on", wins, "of", len(products))

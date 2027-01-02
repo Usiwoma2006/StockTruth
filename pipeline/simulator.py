@@ -48,6 +48,21 @@ def total_cost(history, holding_cost, stockout_cost, order_cost):
     return {"holding": holding, "stockout": stockout,
             "ordering": ordering, "total": holding + stockout + ordering}
 
+def lgbm_rule(past, test, forecasts, lead_time, cover_days, z):
+    def rule(day, position):
+        week = day // 7   # latest weekly forecast we could have by today
+        block = forecasts[week * 7 : week * 7 + 7]
+        mean = sum(block) / len(block)
+
+        recent = (past + test[:day])[-14:]
+        avg = sum(recent) / len(recent)
+        std = (sum((x - avg) ** 2 for x in recent) / len(recent)) ** 0.5
+        safety = z * std * lead_time ** 0.5
+
+        low = mean * lead_time + safety
+        target = low + mean * cover_days
+        return target - position if position <= low else 0
+    return rule
 
 if __name__ == "__main__":
     history = simulate([10] * 6, start_stock=25, lead_time=3,

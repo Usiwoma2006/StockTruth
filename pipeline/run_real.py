@@ -103,3 +103,42 @@ r, q = best_r
 c, z = best_f
 print("reorder", best_r, cost(test, reorder_rule(r * m, q * m), 3 * m))
 print("forecast", best_f, cost(test, forecast_rule(past, test, 2, c, z), 3 * m))
+
+# LightGBM forecasts for the same product
+forecasts = (
+    pl.read_parquet("data/processed/sim_forecasts.parquet")
+    .filter((pl.col("store_id") == top["store_id"][0]) &
+            (pl.col("product_id") == top["product_id"][0]))
+    .sort("dt")["forecast"]
+    .to_list()
+)
+
+def lgbm_rule(past, test, forecasts, lead_time, cover_days, z):
+    def rule(day, position):
+        week = day // 7   # latest weekly forecast we could have by today
+        block = forecasts[week * 7 : week * 7 + 7]
+        mean = sum(block) / len(block)
+
+        recent = (past + test[:day])[-14:]
+        avg = sum(recent) / len(recent)
+        std = (sum((x - avg) ** 2 for x in recent) / len(recent)) ** 0.5
+        safety = z * std * lead_time ** 0.5
+
+        low = mean * lead_time + safety
+        target = low + mean * cover_days
+        return target - position if position <= low else 0
+    return rule
+
+print("\nlost-sale cost | average total | lightgbm total")
+for stockout_cost in [5, 10, 20]:
+    rules = [
+        forecast_rule(past, test, 2, cover_days=3, z=1.65),
+        lgbm_rule(past, test, forecasts, 2, cover_days=3, z=1.65),
+    ]
+    totals = []
+    for rule in rules:
+        history = simulate(test, start_stock=3 * m, lead_time=2, order_rule=rule)
+        cost = total_cost(history, holding_cost=1,
+                          stockout_cost=stockout_cost, order_cost=5 * m)
+        totals.append(round(cost["total"], 1))
+    print(stockout_cost, totals)
